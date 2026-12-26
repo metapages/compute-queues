@@ -418,8 +418,12 @@ export class QueueDurableObjectBase<Env extends QueueDurableObjectEnv> extends D
     try {
       const delay = queue.maintenanceDelayMs();
       if (delay !== undefined) {
-        if (await this.doState.storage.getAlarm() === null) {
-          await this.doState.storage.setAlarm(Date.now() + delay);
+        // Pull an existing alarm forward too: one set for a slow cadence (a
+        // running job, 45s) must not delay a queued job's 5s pass.
+        const existing = await this.doState.storage.getAlarm();
+        const due = Date.now() + delay;
+        if (existing === null || existing > due) {
+          await this.doState.storage.setAlarm(due);
         }
       } else if (await this.doState.storage.getAlarm() !== null) {
         await this.doState.storage.deleteAlarm();
