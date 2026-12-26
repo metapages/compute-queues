@@ -7,11 +7,12 @@
  * - Hibernation means the object is evicted when nothing happens, and *any*
  *   pending timer prevents that (measured: a 5s repeating alarm kept the object
  *   resident across 20 alarms). So the queue is constructed with
- *   `periodicWork: false` and this object drives `maintenance()` from an alarm
- *   only while `maintenanceDelayMs()` says there is something to do — a
- *   job queued with a worker connected, running (slow cadence), or recently
- *   finished and still to be evicted. A queued job with no worker schedules
- *   nothing; a worker connecting sends a message, which reschedules. Idle queue, no alarm, object sleeps.
+ *   `periodicWork: false` and this object drives `maintenance()` from an alarm,
+ *   and only while `maintenanceDelayMs()` says there is something to do: a job
+ *   queued with a worker connected, a running job (slow cadence), or a
+ *   recently finished job still to be evicted. A queued job with no worker
+ *   schedules nothing; a worker connecting sends a message, which reschedules.
+ *   Idle queue, no alarm, object sleeps.
  *
  * - Browser clients ping with "CPING", auto-responded "PONG" by the platform.
  *   A worker's PING cannot be auto-responded, even though that would keep it

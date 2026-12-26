@@ -1,8 +1,8 @@
 # Always use locally installed tools (always pin versions)
 
 set shell := ["bash", "-c"]
-set dotenv-load
-set export
+set dotenv-load := true
+set export := true
 
 # minimal formatting, bold is very useful
 

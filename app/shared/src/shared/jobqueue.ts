@@ -641,28 +641,6 @@ export class BaseDockerJobQueue {
   }
 
   /**
-   * Is anything actually happening on this queue? A job still to run or
-   * running, or one that finished recently enough that it still has to be
-   * evicted from the queue. When this is false there is nothing for
-   * maintenance to do, so a runtime that can sleep should stop scheduling it.
-   */
-  public hasWorkInFlight(): boolean {
-    const now = Date.now();
-    for (const job of Object.values(this.state.jobs)) {
-      if (job.state === DockerJobState.Queued || job.state === DockerJobState.Running) {
-        return true;
-      }
-      if (
-        job.state === DockerJobState.Finished &&
-        now - (job.time ?? 0) < MAX_TIME_FINISHED_JOB_IN_QUEUE
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
    * When should a runtime that schedules maintenance itself run it next, in
    * ms from now? `undefined` means never: there is nothing to do, or nothing
    * that maintenance could change until a message arrives (a worker connecting

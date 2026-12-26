@@ -72,9 +72,41 @@ Deno.test("a queue rebuilt after an eviction gets a new serverId, though the iso
   );
 });
 
-Deno.test("a queued job with no worker schedules no alarm", async () => {
+const delayFor = async (
+  jobs: Record<string, { state: string; time?: number }>,
+  workers = 0,
+) => {
   const object = instantiate({ storage: storage() });
   const queue = await object.queueFor(`queue-do-test-${crypto.randomUUID()}`);
   assert(queue);
-  assertEquals(queue.maintenanceDelayMs(), undefined);
+  const internals = queue as unknown as {
+    state: { jobs: unknown };
+    workers: { myWorkers: unknown[] };
+  };
+  internals.state.jobs = jobs;
+  internals.workers.myWorkers = Array.from({ length: workers }, () => ({}));
+  return queue.maintenanceDelayMs();
+};
+
+Deno.test("an idle queue schedules no maintenance", async () => {
+  assertEquals(await delayFor({}), undefined);
+});
+
+Deno.test("a queued job with no worker schedules no maintenance", async () => {
+  assertEquals(await delayFor({ a: { state: "Queued" } }), undefined);
+});
+
+Deno.test("a queued job with a connected worker schedules maintenance in 5s", async () => {
+  assertEquals(await delayFor({ a: { state: "Queued" } }, 1), 5_000);
+});
+
+Deno.test("a running job schedules slow maintenance", async () => {
+  assertEquals(await delayFor({ a: { state: "Running" } }, 1), 45_000);
+});
+
+Deno.test("a finished job schedules maintenance for its eviction, at least 5s out", async () => {
+  const delay = await delayFor({ a: { state: "Finished", time: Date.now() - 10_000 } });
+  assert(delay !== undefined && delay > 5_000 && delay <= 50_000, `delay ${delay}`);
+  assertEquals(await delayFor({ a: { state: "Finished", time: Date.now() - 58_000 } }), 5_000);
+  assertEquals(await delayFor({ a: { state: "Finished", time: Date.now() - 120_000 } }), undefined);
 });
