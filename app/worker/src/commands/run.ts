@@ -408,9 +408,9 @@ export async function connectToServer(
   // notice a broken connection quickly. While it is idle, ping slowly: there
   // is no work to stall, and the queue gets to sleep. Receiving work switches
   // back to the fast cadence immediately, because that arrives as a message.
-  const PING_INTERVAL_BUSY = ms("30s") as number;
+  const PING_INTERVAL_BUSY = ms("5s") as number;
   const PING_INTERVAL_IDLE = ms("30s") as number;
-  const SILENCE_TOLERANCE_BUSY = ms("75s") as number;
+  const SILENCE_TOLERANCE_BUSY = ms("10s") as number;
   const SILENCE_TOLERANCE_IDLE = ms("90s") as number;
   const isBusy = () => Object.keys(dockerJobQueue.queue).length > 0;
   const pingInterval = () => (isBusy() ? PING_INTERVAL_BUSY : PING_INTERVAL_IDLE);
