@@ -11,3 +11,4 @@ export * from "./shared/env.ts";
 export * from "./shared/workerVersions.ts";
 export * from "./shared/ensure-queue.ts";
 export * from "./shared/joblogs.ts";
+export * from "./shared/streams.ts";

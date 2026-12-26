@@ -1,6 +1,6 @@
 set shell := ["bash", "-c"]
-set dotenv-load := true
-set export := true
+set dotenv-load
+set export
 
 # Pinned; run through npx so the deno workspace never sees wrangler's npm tree
 
