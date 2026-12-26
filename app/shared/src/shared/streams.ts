@@ -228,7 +228,7 @@ export const streamMessage = (payload: JobStatusPayload): StreamMessage => ({
 });
 
 /** The process-wide hub our own server routes with */
-export const routerHub = new RouterHub();
+export const routerHub: RouterHub = new RouterHub();
 
 export interface PublisherSocket {
   readyState: number;
