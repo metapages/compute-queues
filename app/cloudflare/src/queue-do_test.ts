@@ -71,3 +71,10 @@ Deno.test("a queue rebuilt after an eviction gets a new serverId, though the iso
     `instanceStartedAt ${after.instanceStartedAt} should be after ${before.instanceStartedAt}`,
   );
 });
+
+Deno.test("a queued job with no worker schedules no alarm", async () => {
+  const object = instantiate({ storage: storage() });
+  const queue = await object.queueFor(`queue-do-test-${crypto.randomUUID()}`);
+  assert(queue);
+  assertEquals(queue.maintenanceDelayMs(), undefined);
+});

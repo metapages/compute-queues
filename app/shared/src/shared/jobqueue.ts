@@ -136,6 +136,9 @@ if (redisUrl) {
   );
 }
 
+/** Maintenance cadence for a runtime that schedules it itself (see maintenanceDelayMs). */
+export const MAINTENANCE_INTERVAL_ACTIVE = ms("5 seconds") as number;
+export const MAINTENANCE_INTERVAL_RUNNING = ms("45 seconds") as number;
 export const MAX_TIME_FINISHED_JOB_IN_QUEUE = ms("60 seconds") as number;
 const INTERVAL_UNTIL_WORKERS_ASSUMED_LOST = ms("30 seconds") as number;
 const INTERVAL_WORKERS_BROADCAST = ms("5 seconds") as number;
@@ -657,6 +660,40 @@ export class BaseDockerJobQueue {
       }
     }
     return false;
+  }
+
+  /**
+   * When should a runtime that schedules maintenance itself run it next, in
+   * ms from now? `undefined` means never: there is nothing to do, or nothing
+   * that maintenance could change until a message arrives (a worker connecting
+   * wakes the object and reschedules).
+   *
+   * - Queued jobs only matter while a worker is connected to take them.
+   * - Running jobs: a worker that disconnects requeues them through the socket
+   *   close handler, so maintenance is only a slow safety net.
+   * - Recently finished jobs: wake when the first one is due for eviction.
+   */
+  public maintenanceDelayMs(): number | undefined {
+    const now = Date.now();
+    let delay: number | undefined;
+    const soonest = (ms: number) => {
+      delay = delay === undefined ? ms : Math.min(delay, ms);
+    };
+    for (const job of Object.values(this.state.jobs)) {
+      if (job.state === DockerJobState.Queued) {
+        if (this.workers.myWorkers.length > 0) {
+          soonest(MAINTENANCE_INTERVAL_ACTIVE);
+        }
+      } else if (job.state === DockerJobState.Running) {
+        soonest(MAINTENANCE_INTERVAL_RUNNING);
+      } else if (job.state === DockerJobState.Finished) {
+        const remaining = MAX_TIME_FINISHED_JOB_IN_QUEUE - (now - (job.time ?? 0));
+        if (remaining > 0) {
+          soonest(Math.max(remaining, MAINTENANCE_INTERVAL_ACTIVE));
+        }
+      }
+    }
+    return delay;
   }
 
   /**
@@ -1251,9 +1288,13 @@ export class BaseDockerJobQueue {
     // when a job finishes, check the queue a bit later
     // and remove old jobs from the queue. the results
     // have already been persisted in the db
-    setTimeout(() => {
-      this.removeOldFinishedJobsFromQueue();
-    }, MAX_TIME_FINISHED_JOB_IN_QUEUE);
+    // Without periodicWork (a Durable Object) no timer: a pending timer would
+    // keep the object awake, and the maintenance alarm covers this window.
+    if (this.periodicWork) {
+      setTimeout(() => {
+        this.removeOldFinishedJobsFromQueue();
+      }, MAX_TIME_FINISHED_JOB_IN_QUEUE);
+    }
   }
 
   public async stateChangeJobRunning(
@@ -1705,7 +1746,9 @@ export class BaseDockerJobQueue {
         if (!messageString || messageString === "undefined") {
           return;
         }
-        if (messageString === "PING") {
+        if (messageString === "PING" || messageString === "CPING") {
+          // CPING is the browser client's ping; a Durable Object answers it
+          // with a platform auto-response so it never wakes the object.
           connection.socket.send("PONG");
           return;
         }
@@ -1965,7 +2008,11 @@ export class BaseDockerJobQueue {
     } catch (err) {
       console.log(`🚨 Failed sendJobStatesToWebsocket to connection ${err}`);
 
-      // Retry once after a short delay
+      // Retry once after a short delay (not without periodicWork: a timer would
+      // keep a Durable Object awake; the next broadcast resends state anyway)
+      if (!this.periodicWork) {
+        return;
+      }
       setTimeout(() => {
         try {
           if (connection.readyState === WebSocket.OPEN) {
@@ -2327,7 +2374,9 @@ export class BaseDockerJobQueue {
             // deferred job used to arm its own timer, whose run armed more
             // still. With a superseded job older than 20s the timers compounded
             // until the worker died of "Fatal JavaScript out of memory".
-            if (this._sourceConflictRecheckTimer === undefined) {
+            // No timer without periodicWork: the next maintenance pass or
+            // message rechecks.
+            if (this.periodicWork && this._sourceConflictRecheckTimer === undefined) {
               this._sourceConflictRecheckTimer = setTimeout(() => {
                 this._sourceConflictRecheckTimer = undefined;
                 this.checkForSourceConflicts();

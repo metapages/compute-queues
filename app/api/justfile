@@ -1,8 +1,8 @@
 # Always use locally installed tools (always pin versions)
 
 set shell := ["bash", "-c"]
-set dotenv-load := true
-set export := true
+set dotenv-load
+set export
 
 APP_PORT := env_var_or_default("APP_PORT", "443")
 PATH := env_var_or_default("PATH", "") + ":" + env_var_or_default("HOME", "") + "/.deno/bin:/snap/bin"

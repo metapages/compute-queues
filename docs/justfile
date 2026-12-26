@@ -1,6 +1,6 @@
 set shell := ["bash", "-c"]
-set dotenv-load := true
-set export := true
+set dotenv-load
+set export
 
 # minimal formatting, bold is very useful
 
