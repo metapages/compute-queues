@@ -106,8 +106,24 @@ export const logKindForStep = (step: string): "build" | "run" => BUILD_STEPS.has
 export interface HubSocket {
   readyState: number;
   send(data: string): void;
+  close(): void;
   addEventListener(type: string, listener: (event: { data?: unknown }) => void): void;
 }
+
+/** A channel id as made by `streamChannel` */
+export const CHANNEL_ID_PATTERN = /^[0-9a-f]{64}$/;
+
+export interface RouterHubLimits {
+  /** Largest message relayed; a peer sending a bigger one is disconnected */
+  maxMessageBytes: number;
+  maxPeersPerChannel: number;
+  maxChannels: number;
+}
+export const DEFAULT_ROUTER_LIMITS: RouterHubLimits = {
+  maxMessageBytes: 1024 * 1024,
+  maxPeersPerChannel: 64,
+  maxChannels: 10_000,
+};
 
 /**
  * Our server's implementation of the router protocol: in-memory pub/sub
@@ -115,6 +131,7 @@ export interface HubSocket {
  */
 export class RouterHub {
   private channels = new Map<string, Set<HubSocket>>();
+  constructor(private limits: RouterHubLimits = DEFAULT_ROUTER_LIMITS) {}
 
   hasSubscribers(): boolean {
     return this.channels.size > 0;
@@ -127,6 +144,13 @@ export class RouterHub {
   /** Add a peer: its messages go to every other peer on the channel */
   join(channel: string, socket: HubSocket): void {
     let peers = this.channels.get(channel);
+    if (
+      !CHANNEL_ID_PATTERN.test(channel) ||
+      (peers ? peers.size >= this.limits.maxPeersPerChannel : this.channels.size >= this.limits.maxChannels)
+    ) {
+      socket.close();
+      return;
+    }
     if (!peers) {
       peers = new Set();
       this.channels.set(channel, peers);
@@ -141,6 +165,10 @@ export class RouterHub {
     };
     socket.addEventListener("message", (event) => {
       if (typeof event.data === "string") {
+        if (event.data.length > this.limits.maxMessageBytes) {
+          socket.close();
+          return;
+        }
         this.publish(channel, event.data, socket);
       }
     });
@@ -173,6 +201,18 @@ export class RouterHub {
     }
   }
 }
+
+/**
+ * Serve our own router for a websocket whose path is `/r/<channel>`.
+ * Returns false (and does nothing) when the path is not a router path.
+ */
+export const handleRouterSocket = (pathTokens: string[], socket: HubSocket): boolean => {
+  if (pathTokens[0] !== "r" || pathTokens.length !== 2) {
+    return false;
+  }
+  routerHub.join(pathTokens[1], socket);
+  return true;
+};
 
 /** What goes over a log channel */
 export interface StreamMessage {
@@ -275,7 +315,8 @@ export const makeRouterSender = (opts: {
       );
       if (payload.replay) {
         // The queue must still drop its copy of the run log; held lines restart too
-        held.delete(payload.jobId);
+        // (build lines held for the job are unrelated and must still be persisted)
+        held.set(payload.jobId, (held.get(payload.jobId) ?? []).filter((b) => b.kind !== "run"));
         sender(message);
         return;
       }

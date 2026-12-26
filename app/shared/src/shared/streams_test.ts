@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertNotEquals } from "std/assert";
 
 import {
+  handleRouterSocket,
   makeRouterSender,
   parseLogFileAddress,
   type PublisherSocket,
@@ -62,9 +63,10 @@ class FakeSocket {
 Deno.test("hub delivers to every other peer on the channel only", () => {
   const hub = new RouterHub();
   const a = new FakeSocket(), b = new FakeSocket(), c = new FakeSocket();
-  hub.join("x", a);
-  hub.join("x", b);
-  hub.join("y", c);
+  const X = "a".repeat(64), Y = "b".repeat(64);
+  hub.join(X, a);
+  hub.join(X, b);
+  hub.join(Y, c);
   a.emit("message", "hi");
   assertEquals(a.sent, []);
   assertEquals(b.sent, ["hi"]);
@@ -72,7 +74,9 @@ Deno.test("hub delivers to every other peer on the channel only", () => {
   b.emit("close");
   a.emit("message", "again");
   assertEquals(b.sent, ["hi"]);
-  assertEquals(hub.size("x"), 1);
+  assertEquals(hub.size(X), 1);
+  c.emit("error");
+  assertEquals(hub.size(Y), 0);
 });
 
 Deno.test("router on: chunks go to the router not the queue; held lines are persisted before Finished", async () => {
@@ -109,7 +113,83 @@ Deno.test("router on: chunks go to the router not the queue; held lines are pers
   assertEquals(toQueue[1].type, WebsocketMessageTypeWorkerToServer.StateChange);
 });
 
-Deno.test("router off: nothing wraps the sender (default path is untouched)", () => {
-  // makeRouterSender is only used when WEBSOCKET_ROUTER_URL is set (worker run.ts)
-  assertEquals(typeof makeRouterSender, "function");
+const ID = "c".repeat(64);
+const msg = (type: WebsocketMessageTypeWorkerToServer, payload: unknown) =>
+  ({ type, payload }) as unknown as WebsocketMessageWorkerToServer;
+const logMsg = (step: string, line: string, replay = false) =>
+  msg(WebsocketMessageTypeWorkerToServer.JobStatusLogs, { jobId: "j1", step, logs: replay ? [] : [[line, 1]], replay });
+const finished = msg(WebsocketMessageTypeWorkerToServer.StateChange, {
+  tag: "t",
+  state: DockerJobState.Finished,
+  job: "j1",
+  value: {},
+});
+const linesOf = (m: WebsocketMessageWorkerToServer) => (m.payload as { logs: unknown[][] }).logs.map((l) => l[0]);
+
+const newSender = (toQueue: WebsocketMessageWorkerToServer[], maxBatchLines?: number) =>
+  makeRouterSender({
+    sender: (m) => toQueue.push(m),
+    routerUrl: "wss://router.test",
+    queue: "q",
+    maxBatchLines,
+    connect: () => new FakeSocket() as unknown as PublisherSocket,
+  });
+
+Deno.test("a run replay keeps the held build log and drops only held run lines", () => {
+  const toQueue: WebsocketMessageWorkerToServer[] = [];
+  const send = newSender(toQueue);
+  send(logMsg("docker build", "built"));
+  send(logMsg(DockerJobState.Running, "old run"));
+  send(logMsg(DockerJobState.Running, "", true));
+  send(logMsg(DockerJobState.Running, "new run"));
+  send(finished);
+  // replay passed through so the queue resets its run log; then batches; then Finished
+  assertEquals(toQueue.length, 4);
+  assertEquals((toQueue[0].payload as { replay?: boolean }).replay, true);
+  assertEquals(linesOf(toQueue[1]), ["built"]);
+  assertEquals(linesOf(toQueue[2]), ["new run"]);
+  assertEquals(toQueue[3].type, WebsocketMessageTypeWorkerToServer.StateChange);
+});
+
+Deno.test("held lines are persisted early once maxBatchLines pile up", () => {
+  const toQueue: WebsocketMessageWorkerToServer[] = [];
+  const send = newSender(toQueue, 3);
+  send(logMsg(DockerJobState.Running, "1"));
+  send(logMsg(DockerJobState.Running, "2"));
+  assertEquals(toQueue.length, 0);
+  send(logMsg(DockerJobState.Running, "3"));
+  assertEquals(toQueue.length, 1);
+  assertEquals(linesOf(toQueue[0]), ["1", "2", "3"]);
+  send(finished);
+  assertEquals(toQueue.length, 2);
+});
+
+Deno.test("hub enforces channel id, message size, peers and channel limits", () => {
+  const hub = new RouterHub({ maxMessageBytes: 10, maxPeersPerChannel: 2, maxChannels: 2 });
+  const bad = new FakeSocket();
+  hub.join("not-a-channel-id", bad);
+  assertEquals(bad.readyState, 3);
+
+  const [a, b, c] = [new FakeSocket(), new FakeSocket(), new FakeSocket()];
+  hub.join(ID, a);
+  hub.join(ID, b);
+  hub.join(ID, c);
+  assertEquals(c.readyState, 3);
+
+  const other = new FakeSocket();
+  hub.join("d".repeat(64), other);
+  const third = new FakeSocket();
+  hub.join("e".repeat(64), third);
+  assertEquals(third.readyState, 3);
+
+  a.emit("message", "x".repeat(11));
+  assertEquals(a.readyState, 3);
+  assertEquals(b.sent, []);
+});
+
+Deno.test("only /r/<channel> paths are router sockets", () => {
+  const s = new FakeSocket();
+  assertEquals(handleRouterSocket(["q", "x", "worker"], s), false);
+  assertEquals(handleRouterSocket(["r"], s), false);
+  assertEquals(handleRouterSocket(["r", ID], s), true);
 });

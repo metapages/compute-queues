@@ -1,4 +1,4 @@
-import { routerHub } from "@metapages/compute-queues-shared";
+import { handleRouterSocket } from "@metapages/compute-queues-shared";
 
 import { wsHandlerClient, wsHandlerWorker } from "@/routes/websocket.ts";
 
@@ -16,8 +16,7 @@ export const handleWebsocketConnection = (
 
   // Our own server as the WebSocket router: /r/<channel> is simple pub/sub,
   // every message goes to every other peer on the channel.
-  if (pathTokens[0] === "r" && pathTokens[1] && pathTokens.length === 2) {
-    routerHub.join(pathTokens[1], socket);
+  if (handleRouterSocket(pathTokens, socket)) {
     return;
   }
 

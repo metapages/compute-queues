@@ -16,13 +16,13 @@ import {
   getExternalRouterUrl,
   getJobColorizedString,
   getWorkerVersionGate,
+  handleRouterSocket,
   holdSocketMessages,
   type InMemoryDockerJob,
   LOG_STREAM_KINDS,
   type LogKind,
   makeEnsureQueue,
   makeStreamHandler,
-  routerHub,
   serveJobLogs,
   shaDockerJob,
   type StateChange,
@@ -919,8 +919,7 @@ const handleWebsocket = async (socket: WebSocket, request: Request) => {
   const pathTokens = url.pathname.split("/").filter((x) => x !== "");
 
   // Our own server as the WebSocket router (see shared/streams.ts)
-  if (pathTokens[0] === "r" && pathTokens.length === 2) {
-    routerHub.join(pathTokens[1], socket);
+  if (handleRouterSocket(pathTokens, socket)) {
     return;
   }
 
