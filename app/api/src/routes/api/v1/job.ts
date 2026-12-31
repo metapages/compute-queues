@@ -1,4 +1,5 @@
 import { db } from "@/db/db.ts";
+import { getExternalRouterUrl, LOG_STREAM_KINDS, streamAddress } from "@metapages/compute-queues-shared";
 import type { Context } from "hono";
 
 export const getQueueJobHandler = async (c: Context) => {
@@ -21,7 +22,15 @@ export const getQueueJobHandler = async (c: Context) => {
       return c.json({ error: "Job not found" });
     }
 
-    return c.json({ data: { definition, results } });
+    // Live stream addresses (WebSocket) for each log, next to the file addresses
+    const origin = new URL(c.req.url).origin;
+    const routerUrl = getExternalRouterUrl();
+    const streams: Record<string, string> = {};
+    for (const kind of LOG_STREAM_KINDS) {
+      streams[kind] = await streamAddress({ queue, jobId, kind, origin, routerUrl });
+    }
+
+    return c.json({ data: { definition, results, streams } });
   } catch (err) {
     console.error("Error getting job", err);
     return c.text((err as Error).message, 500);

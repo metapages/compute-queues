@@ -1,3 +1,5 @@
+import { handleRouterSocket } from "@metapages/compute-queues-shared";
+
 import { wsHandlerClient, wsHandlerWorker } from "@/routes/websocket.ts";
 
 export const handleWebsocketConnection = (
@@ -11,6 +13,12 @@ export const handleWebsocketConnection = (
   // MCP implementation that lived in routes/mcp/, read in-process queue state
   // across every queue, and was never served by the local-mode worker. MCP
   // clients use Streamable HTTP at /mcp, which both servers serve.
+
+  // Our own server as the WebSocket router: /r/<channel> is simple pub/sub,
+  // every message goes to every other peer on the channel.
+  if (handleRouterSocket(pathTokens, socket)) {
+    return;
+  }
 
   // previous deprecated routes, now queues always start with /q/<:queueId>
   let queueKey = pathTokens[0];

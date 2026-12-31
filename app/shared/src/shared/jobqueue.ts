@@ -15,6 +15,7 @@ import { createNanoEvents, type Emitter } from "nanoevents";
 import { delay } from "std/async/delay";
 import { DB } from "@shared/db.ts";
 import { getEnv } from "@shared/env.ts";
+import { routerHub } from "@shared/streams.ts";
 import { getLogStorage, JobLogs, type LogKind, type LogStorage } from "@shared/joblogs.ts";
 import {
   type BroadcastJobDefinitions,
@@ -798,6 +799,8 @@ export class BaseDockerJobQueue {
 
   broadcastAndSendLogsToLocalClients(logs: JobStatusPayload) {
     this.storeLogs(logs);
+    // When our own server is the router, its channel peers get the chunk too
+    routerHub.publishLogs(this.address, logs).catch(() => {});
 
     this.channel.postMessage({
       type: "job-logs",

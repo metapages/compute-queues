@@ -15,8 +15,10 @@ import { join } from "std/path";
 import { Command } from "@cliffy/command";
 import {
   type BroadcastJobStates,
+  getExternalRouterUrl,
   getJobColorizedString,
   getWorkerColorizedString,
+  makeRouterSender,
   type PayloadClearJobCache,
   type WebsocketMessageSenderWorker,
   type WebsocketMessageServerBroadcast,
@@ -354,8 +356,13 @@ export async function connectToServer(
     sender,
   });
 
+  // Optional external WebSocket router: log chunks go straight to it and the
+  // queue gets the persisted copy in batches (see makeRouterSender).
+  const routerUrl = getExternalRouterUrl();
+  const queueSender = routerUrl ? makeRouterSender({ sender, routerUrl, queue: queueId }) : sender;
+
   const dockerJobQueueArgs: DockerJobQueueArgs = {
-    sender,
+    sender: queueSender,
     cpus,
     gpus,
     id: workerId,

@@ -13,16 +13,21 @@ import {
   DockerJobFinishedReason,
   DockerJobState,
   type EnqueueJob,
+  getExternalRouterUrl,
   getJobColorizedString,
   getWorkerVersionGate,
+  handleRouterSocket,
   holdSocketMessages,
   type InMemoryDockerJob,
+  LOG_STREAM_KINDS,
   type LogKind,
   makeEnsureQueue,
   makeStreamHandler,
   serveJobLogs,
   shaDockerJob,
   type StateChange,
+  streamAddress,
+  streamLinkHeader,
   userJobQueues,
   WORKER_VERSIONS_PATH,
 } from "@metapages/compute-queues-shared";
@@ -195,7 +200,17 @@ const getQueueJobHandler = async (c: Context) => {
       return c.json({ error: "Job not found" });
     }
 
-    return c.json({ data: definition ? { definition, results } : null });
+    const streams: Record<string, string> = {};
+    for (const kind of LOG_STREAM_KINDS) {
+      streams[kind] = await streamAddress({
+        queue,
+        jobId,
+        kind,
+        origin: new URL(c.req.url).origin,
+        routerUrl: getExternalRouterUrl(),
+      });
+    }
+    return c.json({ data: definition ? { definition, results, streams } : null });
   } catch (err) {
     console.error("Error getting job", err);
     return c.text((err as Error).message, 500);
@@ -335,7 +350,21 @@ const makeLogFileHandler = (kind: LogKind) => {
         return c.json({ error: "No jobId specified" });
       }
       const jobQueue = await ensureQueue(c.req.param("queue") || "local");
-      return await serveJobLogs({ storage: jobQueue.logs.storage, db: jobQueue.db, jobId, kind });
+      const response = await serveJobLogs({ storage: jobQueue.logs.storage, db: jobQueue.db, jobId, kind });
+      // Where the live version of this log is: `Link: <wss://...>; rel="stream"`
+      response.headers.append(
+        "Link",
+        streamLinkHeader(
+          await streamAddress({
+            queue: c.req.param("queue") || "local",
+            jobId,
+            kind,
+            origin: new URL(c.req.url).origin,
+            routerUrl: getExternalRouterUrl(),
+          }),
+        ),
+      );
+      return response;
     } catch (err) {
       console.error(`Error getting ${kind} logs`, err);
       return c.text((err as Error).message, 500);
@@ -888,6 +917,11 @@ const ensureQueue: (queue: string) => Promise<BaseDockerJobQueue> = makeEnsureQu
 const handleWebsocket = async (socket: WebSocket, request: Request) => {
   const url = new URL(request.url);
   const pathTokens = url.pathname.split("/").filter((x) => x !== "");
+
+  // Our own server as the WebSocket router (see shared/streams.ts)
+  if (handleRouterSocket(pathTokens, socket)) {
+    return;
+  }
 
   // previous deprecated routes, now queues always start with /q/<:queueId>
   let queueKey = pathTokens[0];

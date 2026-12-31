@@ -10,6 +10,8 @@ import {
   type LogStorage,
   readStoredLogs,
   serveJobLogs,
+  streamAddressForFile,
+  streamLinkHeader,
 } from "@metapages/compute-queues-shared";
 
 /**
@@ -106,7 +108,15 @@ const makeLogFileHandler = (kind: LogKind) => {
         c.status(404);
         return c.json({ error: "No job provided" });
       }
-      return await serveJobLogs({ storage: logStorage(), db, jobId, kind });
+      const response = await serveJobLogs({ storage: logStorage(), db, jobId, kind });
+      // Where the live version of this log is: `Link: <wss://...>; rel="stream"`
+      if (c.req.param("queue")) {
+        const streamUrl = await streamAddressForFile(c.req.url);
+        if (streamUrl) {
+          response.headers.append("Link", streamLinkHeader(streamUrl));
+        }
+      }
+      return response;
     } catch (err) {
       console.error(`Error getting ${kind} logs`, err);
       return c.text((err as Error).message, 500);
