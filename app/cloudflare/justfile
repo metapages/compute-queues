@@ -36,6 +36,7 @@ assets:
     mkdir -p .assets
     cp -r ../browser/dist/. .assets/
     cp -r ../../docs/dist/docs .assets/docs
+    cp _headers .assets/_headers
     echo -e "✅ .assets $(du -sh .assets | cut -f1)"
 
 # Bundle, plus whatever browser/docs builds exist (no building them): enough for the tests
@@ -51,6 +52,7 @@ build-api: bundle
     fi
     cp ../browser/public/llms.txt .assets/llms.txt
     if [ -d ../../docs/dist/docs ]; then cp -r ../../docs/dist/docs .assets/docs; fi
+    cp _headers .assets/_headers
     echo -e "✅ .assets $(du -sh .assets | cut -f1)"
 
 # Run the Worker locally in workerd (local D1 + Durable Objects). Blobs need an

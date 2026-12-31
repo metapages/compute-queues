@@ -1,0 +1,4 @@
+# Cloudflare Workers Static Assets: assets are served before the Worker runs,
+# so Hono cors() does not apply to them. Allow all origins (metaframe.json etc).
+/*
+  Access-Control-Allow-Origin: *
