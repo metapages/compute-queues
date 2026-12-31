@@ -7,11 +7,15 @@
  * - Hibernation means the object is evicted when nothing happens, and *any*
  *   pending timer prevents that (measured: a 5s repeating alarm kept the object
  *   resident across 20 alarms). So the queue is constructed with
- *   `periodicWork: false` and this object drives `maintenance()` from an alarm
- *   only while `hasWorkInFlight()` — a job queued, running, or recently
- *   finished and still to be evicted. Idle queue, no alarm, object sleeps.
+ *   `periodicWork: false` and this object drives `maintenance()` from an alarm,
+ *   and only while `maintenanceDelayMs()` says there is something to do: a job
+ *   queued with a worker connected, a running job (slow cadence), or a
+ *   recently finished job still to be evicted. A queued job with no worker
+ *   schedules nothing; a worker connecting sends a message, which reschedules.
+ *   Idle queue, no alarm, object sleeps.
  *
- * - A worker's PING cannot be auto-responded, even though that would keep it
+ * - Browser clients ping with "CPING", auto-responded "PONG" by the platform.
+ *   A worker's PING cannot be auto-responded, even though that would keep it
  *   from waking us: the worker reads its own id back out of the PONG and
  *   re-registers when it is missing, and setWebSocketAutoResponse can only
  *   reply with a fixed string. The worker instead pings slowly while it is idle
@@ -37,8 +41,9 @@ import { generateInstanceId } from "@/util/id.ts";
 import { type ApiDockerJobQueue, userJobQueues } from "@/docker-jobs/ApiDockerJobQueue.ts";
 import { WebsocketMessageTypeWorkerToServer } from "@shared/types.ts";
 
-/** How often maintenance runs while a queue has work in flight. */
-const MAINTENANCE_INTERVAL_MS = 5_000;
+/** Client-only ping, answered by the platform without waking the object. */
+export const CLIENT_PING = "CPING";
+export const CLIENT_PONG = "PONG";
 
 type SocketRole = "worker" | "client";
 
@@ -66,6 +71,7 @@ interface DurableObjectStateLike {
   storage: DurableObjectStorageLike;
   getWebSockets(tag?: string): HibernatableWebSocket[];
   acceptWebSocket(ws: WebSocket, tags?: string[]): void;
+  setWebSocketAutoResponse?(pair: unknown): void;
 }
 
 /** A WebSocket accepted for hibernation, which carries an attachment. */
@@ -136,6 +142,17 @@ export class QueueDurableObjectBase<Env extends QueueDurableObjectEnv> extends D
    */
   protected get doState(): DurableObjectStateLike {
     return (this as unknown as { ctx: DurableObjectStateLike }).ctx;
+  }
+
+  constructor(ctx: never, env: Env) {
+    super(ctx, env);
+    // Answers browser pings without waking the object. Workers use "PING"
+    // instead: they read their id back out of the PONG (see the file comment).
+    const Pair = (globalThis as { WebSocketRequestResponsePair?: new (req: string, res: string) => unknown })
+      .WebSocketRequestResponsePair;
+    if (Pair) {
+      this.doState.setWebSocketAutoResponse?.(new Pair(CLIENT_PING, CLIENT_PONG));
+    }
   }
 
   /** Shims for the sockets this instance has already attached to the queue. */
@@ -399,9 +416,14 @@ export class QueueDurableObjectBase<Env extends QueueDurableObjectEnv> extends D
       return;
     }
     try {
-      if (queue.hasWorkInFlight()) {
-        if (await this.doState.storage.getAlarm() === null) {
-          await this.doState.storage.setAlarm(Date.now() + MAINTENANCE_INTERVAL_MS);
+      const delay = queue.maintenanceDelayMs();
+      if (delay !== undefined) {
+        // Pull an existing alarm forward too: one set for a slow cadence (a
+        // running job, 45s) must not delay a queued job's 5s pass.
+        const existing = await this.doState.storage.getAlarm();
+        const due = Date.now() + delay;
+        if (existing === null || existing > due) {
+          await this.doState.storage.setAlarm(due);
         }
       } else if (await this.doState.storage.getAlarm() !== null) {
         await this.doState.storage.deleteAlarm();

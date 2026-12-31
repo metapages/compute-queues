@@ -76,7 +76,7 @@ export const serverWebsocket = (): void => {
           clearTimeout(pingTimeoutRef.current);
           pingTimeoutRef.current = setTimeout(() => {
             if (Date.now() - timeLastPingRef.current >= 5000) {
-              rws?.send("PING");
+              rws?.send("CPING");
               timeLastPingRef.current = Date.now();
             }
             clearTimeout(pongTimeoutRef.current);
@@ -150,7 +150,7 @@ export const serverWebsocket = (): void => {
       setIsServerConnected(true);
       setSendMessage(sender);
       // Send initial ping after connection
-      rws?.send("PING");
+      rws?.send("CPING");
       timeLastPingRef.current = Date.now();
     };
 
